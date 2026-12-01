@@ -1,7 +1,7 @@
 # sys-cert-store
 
 A C++20 certificate-store library for Linux, using Win32 `Cert*` names,
-signatures and ownership conventions for source-level porting. This is an
+signatures and ownership conventions for source-level porting. This is a
 **core implementation, not a complete Crypt32 replacement**. The full
 scope and remaining APIs are tracked in [API compatibility](docs/api-compatibility.md).
 
