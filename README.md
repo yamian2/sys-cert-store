@@ -2,7 +2,7 @@
 
 A C++20 certificate-store library for Linux, using Win32 `Cert*` names,
 signatures and ownership conventions for source-level porting. This is an
-**initial core implementation, not a complete Crypt32 replacement**. The full
+**core implementation, not a complete Crypt32 replacement**. The full
 scope and remaining APIs are tracked in [API compatibility](docs/api-compatibility.md).
 
 Builds under Ubuntu, Red Hat-family distributions and Microsoft Azure Linux,
