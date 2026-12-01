@@ -5,10 +5,8 @@ signatures and ownership conventions for source-level porting. This is a
 **core implementation, not a complete Crypt32 replacement**. The full
 scope and remaining APIs are tracked in [API compatibility](docs/api-compatibility.md).
 
-Builds under Ubuntu, Red Hat-family distributions and Microsoft Azure Linux,
-with Azure Linux the final deployment target. The initial development
-environment is Ubuntu 24.04 under WSL. The build uses **pinned OpenSSL 3.5.8,
-SCOSSL and SymCrypt
+Builds under Ubuntu, Red Hat-family distributions and Microsoft Azure Linux. 
+The build uses **pinned OpenSSL 3.5.8, SCOSSL and SymCrypt
 source**, SQLite 3.31 or newer, CMake 3.20, Perl, Python 3, GNU Make, and C/C++20
 compilers. OpenSSL calls the built-in SCOSSL provider, which uses SymCrypt.
 All three crypto dependencies are linked statically; system OpenSSL headers,
