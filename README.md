@@ -12,93 +12,6 @@ compilers. OpenSSL calls the built-in SCOSSL provider, which uses SymCrypt.
 All three crypto dependencies are linked statically; system OpenSSL headers,
 libraries and provider modules are not used.
 
-## Storage
-
-**Files are authoritative; SQLite is a metadata index.** Each logical-store
-certificate is a PEM file in its own directory. If it has an associated private
-key, that directory also contains an unencrypted PKCS#8 PEM file protected by
-Linux ownership and permissions. SQLite contains only object references,
-extended properties, store properties and pending-deletion metadata, never
-certificate DER/PEM or private-key contents. Everything survives process restarts.
-
-| Store | Backing storage |
-| --- | --- |
-| `CERT_STORE_PROV_MEMORY` | Temporary C++ certificate/key objects and in-memory metadata; no files |
-| Current-user named stores (`ROOT`, `CA`, `MY`, or another logical name) | `<effective-user-home>/.local/share/sys-cert-store/<NAME>.db` plus `<NAME>.db.objects/` |
-| Local-machine named stores other than `ROOT` | `/var/lib/sys-cert-store/<NAME>.db` plus `<NAME>.db.objects/` |
-| Computer `ROOT` | Snapshot of native TLS trust; opt-in writes modify distro sources and regenerate trust |
-| `SYS_CERT_STORE_PROV_SQLITE` | Caller-selected absolute metadata filename, plus adjacent `<filename>.objects/` |
-
-For example, importing into current-user `MY` creates:
-
-```text
-MY.db                            # metadata only
-MY.db.objects/
-  <random-object-id>/
-    certificate.pem
-    private-key.pem              # only when the import contains a matching key
-```
-
-User/explicit-store object directories use mode `0700`; certificate, private-key
-and new database files use `0600`. Computer stores expose certificate files and
-metadata with `0644` and their directories with `0755`, while private keys remain
-`0600` inside a separate `0700` `keys/` directory. Certificate enumeration never
-opens private keys. Copying a key or requesting its path requires access to that
-protected file. Do not place secrets in computer-store properties.
-Certificate files are flushed before metadata commits.
-Deletion removes the certificate **and its corresponding private-key file**.
-A metadata garbage queue retries interrupted post-commit deletions when the
-store is next opened writable. A crash before a new object's metadata commit
-can leave an unreferenced object directory; automatic orphan sweeping is not
-implemented. Back up both the metadata and object tree together while writers
-are stopped. This is not a distributed transaction across arbitrary filesystems.
-
-The effective user's home comes from the account database,
-not environment variables. Store names are case-insensitive ASCII letters,
-digits, `_` and `-`, up to 64 characters. `CA` stores intermediate CA files but
-does **not** promote them to trusted roots. Linux has no universal native
-equivalent of Windows `MY`/`CA`; their object hierarchy is library-managed.
-The distro layout is used for native roots. Properties must not contain private-key material.
-
-PKCS#12 imports preserve a matching private key and all certificates in the
-bundle. `SysCertImportPfxToStore` imports directly into a chosen persistent
-logical store. `PFXImportCertStore` returns a newly created persistent
-`IMPORT-<id>.db` store in the user's library directory by default or the computer
-directory with `CRYPT_MACHINE_KEYSET`, unlike Windows'
-temporary returned certificate store. Closing it does not delete its files.
-`SysCertGetCertificateFilePath` returns the certificate or key filename.
-Multi-key PFX files and unsupported bag types fail rather than dropping material.
-An import containing certificates alone cannot produce private keys.
-`PFXExportCertStoreEx` exports all certificates using the two-call blob convention.
-Flags `0`, `REPORT_NO_PRIVATE_KEY`, `REPORT_NOT_ABLE_TO_EXPORT_PRIVATE_KEY`, and
-`EXPORT_PRIVATE_KEYS` are supported. Flag `0` never opens private-key files.
-`EXPORT_PRIVATE_KEYS` requires exactly one matching key; multiple exportable keys
-are rejected. Exported key and certificate safes use AES-256-CBC.
-
-`SysCertPopulateDotNetCrlCache` preloads the private CRL cache used by .NET on
-Linux. With a UTF-8 user name, it discovers HTTP CRL distribution points from
-that user's `MY`, `CA`, and `ROOT` views and writes validated PEM CRLs below
-`.dotnet/corefx/cryptography/crls`. The current user follows `HOME`, matching
-.NET; another user follows that account's home-directory record. The caller
-must be root or the selected user.
-
-Passing `nullptr` scans `/proc/*/maps` for processes that have loaded
-`libcoreclr.so`, deduplicates their effective UIDs, discovers CDPs from the
-computer `MY`, `CA`, and `ROOT` stores, and populates each discovered account's
-cache. Restricted `/proc` visibility is reported as a failure rather than
-silently producing an incomplete result. Downloads use HTTP, require a matching
-issuer and valid CRL signature, reject future/expired CRLs, and reproduce .NET's
-`<issuer-hash>.<URL-hash>.crl` name. Cache directories are `0700`, files are
-`0600`, writes are atomic, and root assigns ownership to the target account.
-Processing is best effort: successful independent entries remain cached, but
-the function returns `FALSE` and reports an aggregate diagnostic if any
-discovered operation fails.
-
-Computer `ROOT` exposes system TLS trust, not every certificate found somewhere below
-`/etc`. Loading only the distro's generated bundle respects which anchors the
-distro includes for TLS. This is not a full representation of p11-kit
-purpose-specific trust or distrust metadata.
-
 ## User and computer stores
 
 `ROOT`, `CA` (Windows' intermediate-certification-authorities store), and `MY`
@@ -268,6 +181,93 @@ Native write fixtures use disposable trees. On Ubuntu, the vendor-root test
 also invokes the installed `update-ca-certificates` with **all** certificate,
 configuration, output and hook directories redirected to its fixture tree.
 No test changes the machine's active trust.
+
+## Internal storage and representation
+
+Each logical-store certificate is a PEM file in its own directory. If it has an associated 
+private key, that directory also contains an unencrypted PKCS#8 PEM file protected by
+Linux ownership and permissions. SQLite contains only object references,
+extended properties, store properties and pending-deletion metadata, never
+certificate DER/PEM or private-key contents. Everything survives process restarts.
+
+| Store | Backing storage |
+| --- | --- |
+| `CERT_STORE_PROV_MEMORY` | Temporary C++ certificate/key objects and in-memory metadata; no files |
+| Current-user named stores (`ROOT`, `CA`, `MY`, or another logical name) | `<effective-user-home>/.local/share/sys-cert-store/<NAME>.db` plus `<NAME>.db.objects/` |
+| Local-machine named stores other than `ROOT` | `/var/lib/sys-cert-store/<NAME>.db` plus `<NAME>.db.objects/` |
+| Computer `ROOT` | Snapshot of native TLS trust; opt-in writes modify distro sources and regenerate trust |
+| `SYS_CERT_STORE_PROV_SQLITE` | Caller-selected absolute metadata filename, plus adjacent `<filename>.objects/` |
+
+For example, importing into current-user `MY` creates:
+
+```text
+MY.db                            # metadata only
+MY.db.objects/
+  <random-object-id>/
+    certificate.pem
+    private-key.pem              # only when the import contains a matching key
+```
+
+User/explicit-store object directories use mode `0700`; certificate, private-key
+and new database files use `0600`. Computer stores expose certificate files and
+metadata with `0644` and their directories with `0755`, while private keys remain
+`0600` inside a separate `0700` `keys/` directory. Certificate enumeration never
+opens private keys. Copying a key or requesting its path requires access to that
+protected file. Do not place secrets in computer-store properties.
+Certificate files are flushed before metadata commits.
+Deletion removes the certificate **and its corresponding private-key file**.
+A metadata garbage queue retries interrupted post-commit deletions when the
+store is next opened writable. A crash before a new object's metadata commit
+can leave an unreferenced object directory; automatic orphan sweeping is not
+implemented. Back up both the metadata and object tree together while writers
+are stopped. This is not a distributed transaction across arbitrary filesystems.
+
+The effective user's home comes from the account database,
+not environment variables. Store names are case-insensitive ASCII letters,
+digits, `_` and `-`, up to 64 characters. `CA` stores intermediate CA files but
+does **not** promote them to trusted roots. Linux has no universal native
+equivalent of Windows `MY`/`CA`; their object hierarchy is library-managed.
+The distro layout is used for native roots. Properties must not contain private-key material.
+
+PKCS#12 imports preserve a matching private key and all certificates in the
+bundle. `SysCertImportPfxToStore` imports directly into a chosen persistent
+logical store. `PFXImportCertStore` returns a newly created persistent
+`IMPORT-<id>.db` store in the user's library directory by default or the computer
+directory with `CRYPT_MACHINE_KEYSET`, unlike Windows'
+temporary returned certificate store. Closing it does not delete its files.
+`SysCertGetCertificateFilePath` returns the certificate or key filename.
+Multi-key PFX files and unsupported bag types fail rather than dropping material.
+An import containing certificates alone cannot produce private keys.
+`PFXExportCertStoreEx` exports all certificates using the two-call blob convention.
+Flags `0`, `REPORT_NO_PRIVATE_KEY`, `REPORT_NOT_ABLE_TO_EXPORT_PRIVATE_KEY`, and
+`EXPORT_PRIVATE_KEYS` are supported. Flag `0` never opens private-key files.
+`EXPORT_PRIVATE_KEYS` requires exactly one matching key; multiple exportable keys
+are rejected. Exported key and certificate safes use AES-256-CBC.
+
+`SysCertPopulateDotNetCrlCache` preloads the private CRL cache used by .NET on
+Linux. With a UTF-8 user name, it discovers HTTP CRL distribution points from
+that user's `MY`, `CA`, and `ROOT` views and writes validated PEM CRLs below
+`.dotnet/corefx/cryptography/crls`. The current user follows `HOME`, matching
+.NET; another user follows that account's home-directory record. The caller
+must be root or the selected user.
+
+Passing `nullptr` scans `/proc/*/maps` for processes that have loaded
+`libcoreclr.so`, deduplicates their effective UIDs, discovers CDPs from the
+computer `MY`, `CA`, and `ROOT` stores, and populates each discovered account's
+cache. Restricted `/proc` visibility is reported as a failure rather than
+silently producing an incomplete result. Downloads use HTTP, require a matching
+issuer and valid CRL signature, reject future/expired CRLs, and reproduce .NET's
+`<issuer-hash>.<URL-hash>.crl` name. Cache directories are `0700`, files are
+`0600`, writes are atomic, and root assigns ownership to the target account.
+Processing is best effort: successful independent entries remain cached, but
+the function returns `FALSE` and reports an aggregate diagnostic if any
+discovered operation fails.
+
+Computer `ROOT` exposes system TLS trust, not every certificate found somewhere below
+`/etc`. Loading only the distro's generated bundle respects which anchors the
+distro includes for TLS. This is not a full representation of p11-kit
+purpose-specific trust or distrust metadata.
+
 
 ## Use
 
